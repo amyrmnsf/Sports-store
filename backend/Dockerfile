@@ -5,7 +5,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm install --omit=dev
 
-COPY --chown=node:node server.js ./
+COPY --chown=node:node server.js db.js ./
+COPY --chown=node:node db ./db
 
 ENV NODE_ENV=production
 ENV PORT=3000
