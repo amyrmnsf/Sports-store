@@ -1,37 +1,10 @@
 const express = require("express");
+const { pool, initializeDatabase, closeDatabase } = require("./db");
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json());
-
-// In-memory data keeps this first backend iteration self-contained.
-// Persistent storage is intentionally left for the Storage Architecture activity.
-let users = [
-  {
-    id: 1,
-    fullName: "Store Admin",
-    email: "admin@sports-store.local",
-    role: "admin",
-    isActive: true,
-    createdAt: new Date().toISOString()
-  }
-];
-
-let tasks = [
-  {
-    id: 1,
-    title: "Check football inventory",
-    description: "Review available football sizes and quantities.",
-    status: "todo",
-    assignedTo: 1,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  }
-];
-
-let nextUserId = 2;
-let nextTaskId = 2;
 
 function sendError(res, status, code, message) {
   return res.status(status).json({ error: { code, message } });
@@ -41,130 +14,193 @@ function isValidEmail(email) {
   return typeof email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-app.get("/api/v1/users", (_req, res) => {
-  res.status(200).json(users);
-});
-
-app.get("/api/v1/users/:id", (req, res) => {
-  const user = users.find((item) => item.id === Number(req.params.id));
-  if (!user) return sendError(res, 404, "USER_NOT_FOUND", "User was not found.");
-  return res.status(200).json(user);
-});
-
-app.post("/api/v1/users", (req, res) => {
-  const { fullName, email, role = "customer" } = req.body || {};
-  if (typeof fullName !== "string" || !fullName.trim() || !isValidEmail(email)) {
-    return sendError(res, 400, "INVALID_USER_INPUT", "A fullName and valid email are required.");
-  }
-  if (users.some((item) => item.email.toLowerCase() === email.toLowerCase())) {
-    return sendError(res, 409, "EMAIL_ALREADY_EXISTS", "A user with this email already exists.");
-  }
-
-  const user = {
-    id: nextUserId++,
-    fullName: fullName.trim(),
-    email: email.trim(),
-    role: typeof role === "string" ? role : "customer",
-    isActive: true,
-    createdAt: new Date().toISOString()
+function mapUser(row) {
+  return {
+    id: Number(row.id),
+    fullName: row.full_name,
+    email: row.email,
+    role: row.role,
+    isActive: row.is_active,
+    createdAt: row.created_at
   };
-  users.push(user);
-  return res.status(201).json(user);
-});
+}
 
-app.patch("/api/v1/users/:id", (req, res) => {
-  const user = users.find((item) => item.id === Number(req.params.id));
-  if (!user) return sendError(res, 404, "USER_NOT_FOUND", "User was not found.");
-
-  const { fullName, email, role, isActive } = req.body || {};
-  if (email !== undefined && !isValidEmail(email)) {
-    return sendError(res, 400, "INVALID_EMAIL", "A valid email is required.");
-  }
-  if (email !== undefined && users.some((item) => item.id !== user.id && item.email.toLowerCase() === email.toLowerCase())) {
-    return sendError(res, 409, "EMAIL_ALREADY_EXISTS", "A user with this email already exists.");
-  }
-  if (fullName !== undefined) user.fullName = String(fullName).trim();
-  if (email !== undefined) user.email = email.trim();
-  if (role !== undefined) user.role = String(role);
-  if (isActive !== undefined) user.isActive = Boolean(isActive);
-  return res.status(200).json(user);
-});
-
-app.delete("/api/v1/users/:id", (req, res) => {
-  const index = users.findIndex((item) => item.id === Number(req.params.id));
-  if (index === -1) return sendError(res, 404, "USER_NOT_FOUND", "User was not found.");
-  users.splice(index, 1);
-  return res.status(204).send();
-});
-
-app.get("/api/v1/tasks", (_req, res) => {
-  res.status(200).json(tasks);
-});
-
-app.get("/api/v1/tasks/:id", (req, res) => {
-  const task = tasks.find((item) => item.id === Number(req.params.id));
-  if (!task) return sendError(res, 404, "TASK_NOT_FOUND", "Task was not found.");
-  return res.status(200).json(task);
-});
-
-app.post("/api/v1/tasks", (req, res) => {
-  const { title, description = "", assignedTo } = req.body || {};
-  if (typeof title !== "string" || !title.trim()) {
-    return sendError(res, 400, "INVALID_TASK_INPUT", "A task title is required.");
-  }
-  if (assignedTo !== undefined && !users.some((user) => user.id === Number(assignedTo))) {
-    return sendError(res, 400, "INVALID_ASSIGNEE", "assignedTo must reference an existing user.");
-  }
-
-  const now = new Date().toISOString();
-  const task = {
-    id: nextTaskId++,
-    title: title.trim(),
-    description: String(description),
-    status: "todo",
-    assignedTo: assignedTo === undefined ? null : Number(assignedTo),
-    createdAt: now,
-    updatedAt: now
+function mapTask(row) {
+  return {
+    id: Number(row.id),
+    title: row.title,
+    description: row.description,
+    status: row.status,
+    assignedTo: row.assigned_to === null ? null : Number(row.assigned_to),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
   };
-  tasks.push(task);
-  return res.status(201).json(task);
+}
+
+app.get("/api/v1/users", async (_req, res, next) => {
+  try {
+    const result = await pool.query("SELECT * FROM users ORDER BY id");
+    res.status(200).json(result.rows.map(mapUser));
+  } catch (error) { next(error); }
 });
 
-app.patch("/api/v1/tasks/:id", (req, res) => {
-  const task = tasks.find((item) => item.id === Number(req.params.id));
-  if (!task) return sendError(res, 404, "TASK_NOT_FOUND", "Task was not found.");
-
-  const { title, description, status, assignedTo } = req.body || {};
-  if (status !== undefined && !["todo", "in_progress", "done"].includes(status)) {
-    return sendError(res, 400, "INVALID_TASK_STATUS", "status must be todo, in_progress, or done.");
-  }
-  if (assignedTo !== undefined && assignedTo !== null && !users.some((user) => user.id === Number(assignedTo))) {
-    return sendError(res, 400, "INVALID_ASSIGNEE", "assignedTo must reference an existing user.");
-  }
-
-  if (title !== undefined) task.title = String(title).trim();
-  if (description !== undefined) task.description = String(description);
-  if (status !== undefined) task.status = status;
-  if (assignedTo !== undefined) task.assignedTo = assignedTo === null ? null : Number(assignedTo);
-  task.updatedAt = new Date().toISOString();
-  return res.status(200).json(task);
+app.get("/api/v1/users/:id", async (req, res, next) => {
+  try {
+    const result = await pool.query("SELECT * FROM users WHERE id = $1", [req.params.id]);
+    if (!result.rowCount) return sendError(res, 404, "USER_NOT_FOUND", "User was not found.");
+    res.status(200).json(mapUser(result.rows[0]));
+  } catch (error) { next(error); }
 });
 
-app.delete("/api/v1/tasks/:id", (req, res) => {
-  const index = tasks.findIndex((item) => item.id === Number(req.params.id));
-  if (index === -1) return sendError(res, 404, "TASK_NOT_FOUND", "Task was not found.");
-  tasks.splice(index, 1);
-  return res.status(204).send();
+app.post("/api/v1/users", async (req, res, next) => {
+  try {
+    const { fullName, email, role = "customer" } = req.body || {};
+    if (typeof fullName !== "string" || !fullName.trim() || !isValidEmail(email)) {
+      return sendError(res, 400, "INVALID_USER_INPUT", "A fullName and valid email are required.");
+    }
+    const result = await pool.query(
+      "INSERT INTO users (full_name, email, role) VALUES ($1, $2, $3) RETURNING *",
+      [fullName.trim(), email.trim().toLowerCase(), typeof role === "string" ? role : "customer"]
+    );
+    res.status(201).json(mapUser(result.rows[0]));
+  } catch (error) {
+    if (error.code === "23505") return sendError(res, 409, "EMAIL_ALREADY_EXISTS", "A user with this email already exists.");
+    next(error);
+  }
+});
+
+app.patch("/api/v1/users/:id", async (req, res, next) => {
+  try {
+    const { fullName, email, role, isActive } = req.body || {};
+    if (email !== undefined && !isValidEmail(email)) {
+      return sendError(res, 400, "INVALID_EMAIL", "A valid email is required.");
+    }
+    const result = await pool.query(
+      `UPDATE users SET
+        full_name = COALESCE($1, full_name),
+        email = COALESCE($2, email),
+        role = COALESCE($3, role),
+        is_active = COALESCE($4, is_active)
+       WHERE id = $5 RETURNING *`,
+      [
+        fullName === undefined ? null : String(fullName).trim(),
+        email === undefined ? null : email.trim().toLowerCase(),
+        role === undefined ? null : String(role),
+        isActive === undefined ? null : Boolean(isActive),
+        req.params.id
+      ]
+    );
+    if (!result.rowCount) return sendError(res, 404, "USER_NOT_FOUND", "User was not found.");
+    res.status(200).json(mapUser(result.rows[0]));
+  } catch (error) {
+    if (error.code === "23505") return sendError(res, 409, "EMAIL_ALREADY_EXISTS", "A user with this email already exists.");
+    next(error);
+  }
+});
+
+app.delete("/api/v1/users/:id", async (req, res, next) => {
+  try {
+    const result = await pool.query("DELETE FROM users WHERE id = $1", [req.params.id]);
+    if (!result.rowCount) return sendError(res, 404, "USER_NOT_FOUND", "User was not found.");
+    res.status(204).send();
+  } catch (error) { next(error); }
+});
+
+app.get("/api/v1/tasks", async (_req, res, next) => {
+  try {
+    const result = await pool.query("SELECT * FROM tasks ORDER BY id");
+    res.status(200).json(result.rows.map(mapTask));
+  } catch (error) { next(error); }
+});
+
+app.get("/api/v1/tasks/:id", async (req, res, next) => {
+  try {
+    const result = await pool.query("SELECT * FROM tasks WHERE id = $1", [req.params.id]);
+    if (!result.rowCount) return sendError(res, 404, "TASK_NOT_FOUND", "Task was not found.");
+    res.status(200).json(mapTask(result.rows[0]));
+  } catch (error) { next(error); }
+});
+
+app.post("/api/v1/tasks", async (req, res, next) => {
+  try {
+    const { title, description = "", assignedTo } = req.body || {};
+    if (typeof title !== "string" || !title.trim()) {
+      return sendError(res, 400, "INVALID_TASK_INPUT", "A task title is required.");
+    }
+    if (assignedTo !== undefined && assignedTo !== null) {
+      const user = await pool.query("SELECT id FROM users WHERE id = $1", [assignedTo]);
+      if (!user.rowCount) return sendError(res, 400, "INVALID_ASSIGNEE", "assignedTo must reference an existing user.");
+    }
+    const result = await pool.query(
+      "INSERT INTO tasks (title, description, assigned_to) VALUES ($1, $2, $3) RETURNING *",
+      [title.trim(), String(description), assignedTo === undefined ? null : assignedTo]
+    );
+    res.status(201).json(mapTask(result.rows[0]));
+  } catch (error) { next(error); }
+});
+
+app.patch("/api/v1/tasks/:id", async (req, res, next) => {
+  try {
+    const { title, description, status, assignedTo } = req.body || {};
+    if (status !== undefined && !["todo", "in_progress", "done"].includes(status)) {
+      return sendError(res, 400, "INVALID_TASK_STATUS", "status must be todo, in_progress, or done.");
+    }
+    if (assignedTo !== undefined && assignedTo !== null) {
+      const user = await pool.query("SELECT id FROM users WHERE id = $1", [assignedTo]);
+      if (!user.rowCount) return sendError(res, 400, "INVALID_ASSIGNEE", "assignedTo must reference an existing user.");
+    }
+    const result = await pool.query(
+      `UPDATE tasks SET
+        title = COALESCE($1, title),
+        description = COALESCE($2, description),
+        status = COALESCE($3, status),
+        assigned_to = CASE WHEN $4::boolean THEN $5::bigint ELSE assigned_to END,
+        updated_at = NOW()
+       WHERE id = $6 RETURNING *`,
+      [
+        title === undefined ? null : String(title).trim(),
+        description === undefined ? null : String(description),
+        status === undefined ? null : status,
+        assignedTo !== undefined,
+        assignedTo === undefined ? null : assignedTo,
+        req.params.id
+      ]
+    );
+    if (!result.rowCount) return sendError(res, 404, "TASK_NOT_FOUND", "Task was not found.");
+    res.status(200).json(mapTask(result.rows[0]));
+  } catch (error) { next(error); }
+});
+
+app.delete("/api/v1/tasks/:id", async (req, res, next) => {
+  try {
+    const result = await pool.query("DELETE FROM tasks WHERE id = $1", [req.params.id]);
+    if (!result.rowCount) return sendError(res, 404, "TASK_NOT_FOUND", "Task was not found.");
+    res.status(204).send();
+  } catch (error) { next(error); }
 });
 
 app.use((req, res) => {
   sendError(res, 404, "ROUTE_NOT_FOUND", `No route found for ${req.method} ${req.path}.`);
 });
 
-if (require.main === module) {
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Sports Store API is running on port ${PORT}`);
-  });
+app.use((error, _req, res, _next) => {
+  console.error("API error:", error);
+  sendError(res, 500, "INTERNAL_SERVER_ERROR", "An unexpected server error occurred.");
+});
+
+async function start() {
+  try {
+    await initializeDatabase();
+    app.listen(PORT, "0.0.0.0", () => {
+      console.log(`Sports Store API connected to PostgreSQL and listening on port ${PORT}`);
+    });
+  } catch (error) {
+    console.error("Could not initialize PostgreSQL:", error.message);
+    await closeDatabase();
+    process.exit(1);
+  }
 }
+
+if (require.main === module) start();
 
 module.exports = app;
