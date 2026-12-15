@@ -161,6 +161,10 @@ app.use((req, res) => {
   sendError(res, 404, "ROUTE_NOT_FOUND", `No route found for ${req.method} ${req.path}.`);
 });
 
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Sports Store API is running on port ${PORT}`);
-});
+if (require.main === module) {
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Sports Store API is running on port ${PORT}`);
+  });
+}
+
+module.exports = app;
