@@ -2,53 +2,84 @@
 
 Sports equipment store management system.
 
-## Backend (Chapter 4)
+## Backend and PostgreSQL
 
-The initial REST API backend is in the `backend/` directory and implements the `Users` and `Tasks` resources defined in the API contract.
+The REST API is in `backend/` and provides the `Users` and `Tasks` resources. PostgreSQL is the persistent primary database.
 
 ### Requirements
-- Docker Desktop or Docker Engine
+- Docker Desktop or Docker Engine with Docker Compose
 
-### Build the Docker image
+### Start the API and database
 
-Run these commands from the repository root:
+Run this command from the repository root:
 
 ```bash
-docker build -t sports-store-backend:1.0 ./backend
+docker compose up --build -d
 ```
 
-### Run the container with port mapping
+Docker Compose starts PostgreSQL and the API. The backend waits for the database health check, creates the required tables, and inserts the initial admin user and sample task if they do not already exist.
+
+### Verify the API
 
 ```bash
-docker run -d --name sports-store-api -p 3000:3000 sports-store-backend:1.0
-```
-
-The API will be available at `http://localhost:3000`.
-
-### Verify the running API
-
-```bash
-docker ps
+docker compose ps
 curl http://localhost:3000/api/v1/users
 curl http://localhost:3000/api/v1/tasks
 ```
 
-### Stop and remove the container
+### Stop the services
 
 ```bash
-docker stop sports-store-api
-docker rm sports-store-api
+docker compose down
 ```
 
-### Run without Docker (development)
+To remove the database volume and permanently delete the stored project data as well:
+
+```bash
+docker compose down -v
+```
+
+### Run locally without Docker
+
+Create a PostgreSQL database and set its connection string before starting the backend:
 
 ```bash
 cd backend
 npm install
+```
+
+Linux/macOS:
+```bash
+export DATABASE_URL="postgres://sports_store:your_password@localhost:5432/sports_store"
 npm start
 ```
 
-### Notes
-- This is the first minimal backend iteration, not a production deployment.
-- Data is currently stored in memory and resets when the process/container restarts. Persistent storage will be addressed in the Storage Architecture activity.
-- The API currently exposes the `Users` and `Tasks` endpoints from the initial API contract.
+PowerShell:
+```powershell
+$env:DATABASE_URL="postgres://sports_store:your_password@localhost:5432/sports_store"
+npm start
+```
+
+### Run integration tests
+
+The test suite requires a reachable PostgreSQL database. Set `DATABASE_URL` to a dedicated test database, then run:
+
+```bash
+cd backend
+npm install
+npm test
+```
+
+Tests reset the configured test database before running. Never point the test suite at a database containing data you need to keep.
+
+### Database configuration
+
+The backend accepts a standard `DATABASE_URL` PostgreSQL connection string. Alternatively, it reads `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD`.
+
+PostgreSQL stores users and tasks persistently. The database schema is defined in `backend/db/schema.sql`. A named Docker volume keeps database records when containers are stopped or recreated.
+
+### Current scope
+
+- Users and Tasks CRUD operations use parameterized PostgreSQL queries.
+- PostgreSQL enforces unique user emails, task status values, and the task-to-user foreign key.
+- Redis, authentication, and role-based authorization are not part of this database-connection change.
